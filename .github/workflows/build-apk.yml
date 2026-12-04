@@ -1,0 +1,53 @@
+name: Build APK
+on:
+  workflow_dispatch:
+  push:
+    paths: ["alya_native.zip"]
+
+permissions:
+  contents: write
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    env:
+      KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+      KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+      KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Ekstrak proyek
+        run: unzip -q alya_native.zip
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: "17" }
+      - uses: subosito/flutter-action@v2
+        with: { channel: stable, cache: true }
+      - name: Scaffold Android
+        working-directory: alya_native
+        run: flutter create --platforms=android --org id.my.alyaoffcid --project-name alya_community .
+      - name: Pasang rahasia
+        working-directory: alya_native
+        env:
+          GS: ${{ secrets.GOOGLE_SERVICES_JSON }}
+          KS: ${{ secrets.KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$GS" ]; then printf '%s' "$GS" > android/app/google-services.json; fi
+          if [ -n "$KS" ]; then echo "$KS" | base64 -d > "$RUNNER_TEMP/release.jks"; echo "KEYSTORE_PATH=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"; fi
+      - name: Patch Android
+        working-directory: alya_native
+        run: python3 tools/patch_android.py
+      - name: Dependensi, ikon, splash
+        working-directory: alya_native
+        run: |
+          flutter pub get
+          dart run flutter_launcher_icons
+          dart run flutter_native_splash:create
+      - name: Build APK
+        working-directory: alya_native
+        run: flutter build apk --release --obfuscate --split-debug-info=build/symbols
+      - name: Rilis APK
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: apk-${{ github.run_number }}
+          name: Alya Community APK ${{ github.run_number }}
+          files: alya_native/build/app/outputs/flutter-apk/app-release.apk
